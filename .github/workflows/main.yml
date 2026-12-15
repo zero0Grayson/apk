@@ -1,0 +1,54 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate project folder
+        id: dir
+        shell: pwsh
+        run: |
+          if (Test-Path "main.py") {
+            "workdir=." | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } elseif (Test-Path "apk_auto_builder/main.py") {
+            "workdir=apk_auto_builder" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            $found = Get-ChildItem -Recurse -Filter "main.py" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $found) {
+              Write-Error "仓库里找不到 main.py，请确认已上传项目文件"
+              exit 1
+            }
+            $rel = [System.IO.Path]::GetRelativePath((Get-Location).Path, $found.DirectoryName).Replace('\', '/')
+            "workdir=$rel" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install and build EXE
+        working-directory: ${{ steps.dir.outputs.workdir }}
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+          if (Test-Path "tests") { python -m unittest discover -s tests -v }
+          if (Test-Path "APKAutoBuilder.spec") {
+            pyinstaller --noconfirm --clean APKAutoBuilder.spec
+          } else {
+            pyinstaller --noconfirm --clean --onefile --windowed --name APKAutoBuilder --collect-all PySide6 --collect-all keyring --collect-all nacl main.py
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APKAutoBuilder-Windows-EXE
+          path: ${{ steps.dir.outputs.workdir }}/dist/APKAutoBuilder.exe
+          if-no-files-found: error
+          retention-days: 30
