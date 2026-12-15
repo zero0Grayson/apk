@@ -1,0 +1,59 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '**.py'
+      - 'requirements.txt'
+      - 'APKAutoBuilder.spec'
+      - 'assets/**'
+      - '.github/workflows/build-windows.yml'
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Run automated unit & integration tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build single-file Windows EXE
+        run: pyinstaller --noconfirm --clean APKAutoBuilder.spec
+
+      - name: Verify EXE output and generate checksum
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist/APKAutoBuilder.exe"
+          if (-not $exe -or $exe.Length -lt 1000000) {
+            Write-Error "APKAutoBuilder.exe was not generated properly."
+            exit 1
+          }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          "$hash  APKAutoBuilder.exe" | Out-File -Encoding ascii "dist/APKAutoBuilder.exe.sha256"
+          Copy-Item "README.md" "dist/使用说明.txt"
+          Write-Host "Built $($exe.FullName) ($($exe.Length) bytes), SHA256=$hash"
+
+      - name: Upload single-file Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: APKAutoBuilder-Windows-EXE
+          path: |
+            dist/APKAutoBuilder.exe
+            dist/APKAutoBuilder.exe.sha256
+            dist/使用说明.txt
+          if-no-files-found: error
+          retention-days: 30
